@@ -1,0 +1,55 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter create --org com.soai --project-name so_ai .
+      - name: Fix AndroidManifest
+        run: |
+          python3 - << 'PY'
+          import pathlib, re
+          p = pathlib.Path('android/app/src/main/AndroidManifest.xml')
+          s = p.read_text()
+          perms = '''
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+              <uses-permission android:name="android.permission.CAMERA"/>
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.TTS_SERVICE"/>
+                  </intent>
+                  <intent>
+                      <action android:name="android.speech.RecognitionService"/>
+                  </intent>
+              </queries>
+          '''
+          if 'RECORD_AUDIO' not in s:
+              s = s.replace('<application', perms + '    <application', 1)
+          s = s.replace('android:label="so_ai"', 'android:label="SO AI"')
+          p.write_text(s)
+
+          g = pathlib.Path('android/app/build.gradle.kts')
+          if not g.exists():
+              g = pathlib.Path('android/app/build.gradle')
+          t = g.read_text()
+          t = t.replace('minSdk = flutter.minSdkVersion', 'minSdk = 23')
+          t = t.replace('minSdkVersion flutter.minSdkVersion', 'minSdkVersion 23')
+          t = re.sub(r'compileSdk\s*=\s*[^\n]+', 'compileSdk = 36', t)
+          t = re.sub(r'compileSdkVersion\s+[^\n]+', 'compileSdkVersion 36', t)
+          t = re.sub(r'release\(3\d\)', 'release(36)', t)
+          print([l for l in t.splitlines() if 'compileSdk' in l])
+          g.write_text(t)
+          print('patched')
+          PY
+      - run: flutter pub add http shared_preferences path_provider share_plus image_picker webview_flutter speech_to_text flutter_tts
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SO-AI
+          path: build/app/outputs/flutter-apk/app-release.apk
